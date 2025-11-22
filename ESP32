@@ -1,0 +1,128 @@
+import serial
+import time
+import json
+import pyttsx3
+
+PORT = "COM3"        # <-- set your COM port here
+BAUD = 115200
+READ_TIMEOUT = 1.0   # seconds
+RECONNECT_DELAY = 3  # seconds between reconnect tries
+
+engine = pyttsx3.init()
+engine.setProperty('rate', 150)
+
+def speak(text):
+    try:
+        engine.say(text)
+        engine.runAndWait()
+    except Exception as e:
+        print("TTS error:", e)
+
+def parse_line(line):
+    """
+    Accepts:
+      - "123"           -> returns int 123
+      - "{\"v\":123}"   -> returns int 123
+      - any other: returns None
+    """
+    line = line.strip()
+    if not line:
+        return None
+    # try plain integer first
+    if line.lstrip('-').isdigit():
+        return int(line)
+    # try JSON with "v" or "raw"
+    try:
+        j = json.loads(line)
+        if isinstance(j, dict):
+            for k in ('v', 'raw', 'value'):
+                if k in j:
+                    try:
+                        return int(j[k])
+                    except:
+                        return None
+    except:
+        pass
+    # try to extract digits from the line (fallback)
+    digits = ''.join(ch for ch in line if ch.isdigit())
+    if digits:
+        try:
+            return int(digits)
+        except:
+            return None
+    return None
+
+def classify_value(v):
+    # tune ranges for your sensor; default example:
+    if v < 200:
+        return "Yes"
+    elif v < 600:
+        return "No"
+    elif v < 1200:
+        return "Help"
+    else:
+        return "Water"
+
+def open_serial():
+    try:
+        ser = serial.Serial(PORT, BAUD, timeout=READ_TIMEOUT)
+        time.sleep(1.5)  # let the port settle
+        print(f"Connected to {PORT} at {BAUD} baud.")
+        return ser
+    except Exception as e:
+        print("Could not open serial port:", e)
+        return None
+
+def main():
+    ser = open_serial()
+    while True:
+        if ser is None or not ser.is_open:
+            print(f"Trying to open {PORT} in {RECONNECT_DELAY}s ... (make sure Serial Monitor is closed)")
+            time.sleep(RECONNECT_DELAY)
+            ser = open_serial()
+            continue
+
+        try:
+            raw = ser.readline()          # blocks up to timeout
+            if not raw:
+                # timeout with no data; continue loop
+                continue
+            try:
+                line = raw.decode('utf-8', errors='ignore').strip()
+            except:
+                line = raw.decode('latin1', errors='ignore').strip()
+            # debug print of raw incoming
+            print("RAW>", line)
+            v = parse_line(line)
+            if v is None:
+                # nothing parseable; skip
+                continue
+            print("Vibration:", v)
+            word = classify_value(v)
+            print("Speaking:", word)
+            speak(word)
+
+        except KeyboardInterrupt:
+            print("\nUser stopped the program (Ctrl+C). Exiting.")
+            try:
+                if ser and ser.is_open:
+                    ser.close()
+            except:
+                pass
+            break
+        except serial.SerialException as e:
+            print("SerialException:", e)
+            try:
+                ser.close()
+            except:
+                pass
+            ser = None
+            time.sleep(RECONNECT_DELAY)
+        except Exception as e:
+            print("Unexpected error:", e)
+            time.sleep(0.5)
+
+if _name_ == "_main_":
+    print("Starting throat_alert.py")
+    print("Make sure Arduino Serial Monitor is closed.")
+    main()
